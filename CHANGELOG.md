@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.3](https://github.com/Guiguerreiro39/expo-open-api/compare/v0.1.2...v0.1.3) (2026-12-20)
+
+
+### Features
+
+* **ci:** pin node 24, enforce zero-warning biome, and add agent guardrails ([ad436a4](https://github.com/Guiguerreiro39/expo-open-api/commit/ad436a45297bfd5f7857bb59ae059955a78c7036))
+* **guardrails:** port biome strictness, sse consumer, contract dump sync, and verification harness ([0e6920f](https://github.com/Guiguerreiro39/expo-open-api/commit/0e6920f8614bf30ee24563d8c20cb727dfd6301a))
+* **sse:** add shared SSE stream consumer and consolidate tasks regression tests ([3a8ecb4](https://github.com/Guiguerreiro39/expo-open-api/commit/3a8ecb4f58d76f41f3092d7dda11c538ee436a95))
+* **verify:** add port-free contract dump sync and scripted verification harness ([1718b81](https://github.com/Guiguerreiro39/expo-open-api/commit/1718b81c373c135dc0bf23614381215b69b196e9))
+
+
+### Bug Fixes
+
+* **hardening:** resolve all spec 45 adversarial interrogation findings ([b1b81de](https://github.com/Guiguerreiro39/expo-open-api/commit/b1b81de5c496eaa1f1ecfa5c2aa66a3398af4ac2))
+* **verify:** harden atomic sync-api-dump temp file and prevent SIGPIPE in verify harness ([3b65174](https://github.com/Guiguerreiro39/expo-open-api/commit/3b65174d01092241d5fdf36bdc86ddf8d9893325))
+
 ## [0.1.2](https://github.com/Guiguerreiro39/expo-open-api/compare/v0.1.1...v0.1.2) (2026-11-24)
 
 
