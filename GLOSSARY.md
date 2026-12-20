@@ -196,6 +196,10 @@ _Avoid_: Husky hooks, git scripts, commit interceptor
 The canonical 7-file documentation architecture (`README.md`, `docs/architecture.md`, `docs/development.md`, `AGENTS.md`, `GLOSSARY.md`, `DESIGN.md`, `docs/adr/`) governing onboarding, architectural boundaries, and AI agent instructions.
 _Avoid_: Doc folder, project docs, wiki
 
+**Coding Standards**:
+The non-linter human-judgement review rules in `CODING_STANDARDS.md` governing route-param identity transitions, optimistic mutation persistence, **Mutation Buffering** settlement ordering, native overlay ergonomics, and contract error handling during code reviews and adversarial audits.
+_Avoid_: Style guide, lint rules, best practices doc
+
 **Template Onboarding Playbook**:
 The standardized developer workflow in `docs/development.md` for cloning the repository, rebranding Expo `app.json` properties (`name`, `slug`, `scheme`, bundle IDs), configuring local backend network addresses, and scaffolding or pruning feature slices.
 _Avoid_: Getting started guide, setup instructions, quickstart

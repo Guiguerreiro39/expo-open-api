@@ -20,11 +20,11 @@ Establishing an enterprise-grade CI/CD and release automation strategy for a mob
 - **GitHub Actions CI Workflow (`.github/workflows/ci.yml`)**:
   - Triggers on pull requests and pushes to `main` and `master`.
   - Configured with concurrency group `ci-${{ github.ref }}` and `cancel-in-progress: true` (except for default branches).
-  - Runs on `ubuntu-latest` with Node 24 and pnpm caching (`frozen-lockfile`).
+  - Runs on `ubuntu-latest` with Node 24 pinned via root `.node-version` (`actions/setup-node@v4` with `node-version-file: .node-version`) and pnpm caching (`frozen-lockfile`).
   - Executes six sequential verification stages:
-    1. **Orval Codegen Drift**: Runs `pnpm sync:api` and validates `git diff --exit-code src/shared/api/generated` to guarantee generated schemas and endpoints match the OpenAPI contract.
+    1. **Orval Codegen Drift**: Runs `pnpm generate:api` and validates `git diff --exit-code src/shared/api/generated` to guarantee generated schemas and endpoints match the OpenAPI contract.
     2. **Typecheck**: Runs `pnpm typecheck` across all layers and route façades.
-    3. **Lint & Format**: Runs `pnpm biome ci .` enforcing strict linting and formatting.
+    3. **Lint & Format**: Runs `pnpm biome ci --error-on-warnings .` enforcing zero-warning linting and formatting across all tracked source files. `biome.json` sets `linter.rules.nursery.useTailwindSortedClasses` to `"off"` to eliminate noisy nursery class-order churn while keeping all correctness, FSD boundary, and React Native raw-text rules strict, and explicitly lists `"!!CHANGELOG.md"` in `files.includes` so automated Release-Please PRs never fail Biome checks even if markdown linting rules change.
     4. **In-Memory Vitest**: Runs `pnpm test` against mock-free test harnesses using MSW v2, in-memory SecureStore doubles, and SpyObservabilityAdapter.
     5. **CNG Prebuild Validation**: Executes `npx expo prebuild --clean --no-install` to verify native iOS/Android manifests and config plugins synthesize cleanly without native compilation.
     6. **Metro Multi-Platform Export**: Executes `npx expo export --platform all` to verify static production bundles compile for iOS, Android, and web without unresolved modules or runtime packaging errors.
@@ -33,7 +33,8 @@ Establishing an enterprise-grade CI/CD and release automation strategy for a mob
   - Validates all PR titles against Conventional Commits (`feat`, `fix`, `perf`, `refactor`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`) using `amannn/action-semantic-pull-request@v6` on `pull_request_target`.
   - Guarantees squash-merged PRs generate structured commit messages for downstream release tooling.
 - **Local Git Hooks & Commit Governance**:
-  - **Lefthook (`lefthook.yml`)**: Configured with `pre-commit` running `biome check --write` on staged files with `stage_fixed: true`, `commit-msg` running Commitlint on commit messages, and `pre-push` running `scripts/check-branch-push.sh` to block direct pushes to `main`.
+  - **Local `lint` script (`package.json`)**: Runs `biome check --error-on-warnings .` so developers and agents hit the same zero-warning bar locally as CI.
+  - **Lefthook (`lefthook.yml`)**: Installed via the worktree-safe `prepare` script (`test -e .git && lefthook install || true`). Configured with `pre-commit` running `pnpm exec biome check --write --error-on-warnings --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}` with `stage_fixed: true`, `commit-msg` running Commitlint on commit messages, and `pre-push` running `scripts/check-branch-push.sh` to block direct pushes to `main`.
   - **Commitlint (`commitlint.config.mjs`)**: Extends `@commitlint/config-conventional` enforcing conventional commit types, lower-case subject prefixes, and maximum header length of 100 characters.
 - **Release Automation (`.github/workflows/release.yml`)**:
   - Automates release tracking using `googleapis/release-please-action@v4` on push to `main` using `release-please-config.json` and `.release-please-manifest.json` configured for `node` component.
