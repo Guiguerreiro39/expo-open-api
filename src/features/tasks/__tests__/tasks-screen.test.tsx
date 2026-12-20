@@ -4,6 +4,8 @@ import { FlatList, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { describe, expect, it } from "vitest";
 import { TasksScreen } from "@/features/tasks/ui/tasks-screen";
+import { getGetApiV1TasksQueryKey } from "@/shared/api/generated/endpoints";
+import type { GetApiV1Tasks200 } from "@/shared/api/generated/models";
 import { resolveThemeColor } from "@/shared/lib/theme/presets";
 import { emitMockNetInfoState } from "@/test/mocks/adapters/mock-netinfo";
 import { honoErrorResponse, server, TEST_API_BASE } from "@/test/msw-server";
@@ -37,6 +39,36 @@ const SEED_TASKS = [
     updatedAt: "2026-03-01T10:10:00.000Z",
   },
 ];
+
+function createControlledSseStream() {
+  const encoder = new TextEncoder();
+  let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const queued: string[] = [];
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controllerRef = controller;
+      for (const chunk of queued) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      queued.length = 0;
+    },
+  });
+
+  return {
+    stream,
+    send(chunk: string) {
+      if (controllerRef) {
+        controllerRef.enqueue(encoder.encode(chunk));
+      } else {
+        queued.push(chunk);
+      }
+    },
+    close() {
+      controllerRef?.close();
+    },
+  };
+}
 
 function createInitSseResponse(tasks = SEED_TASKS) {
   const encoder = new TextEncoder();
@@ -517,18 +549,21 @@ describe("TasksScreen", () => {
     unmount();
   });
 
-  it("enforces RBAC <Can /> guards across viewer, member (ownership), and admin roles", async () => {
+  const registerSeedTasksHandlers = (tasks = SEED_TASKS) => {
     server.use(
       http.get(`${TEST_API_BASE}/api/v1/tasks`, () =>
         HttpResponse.json({
-          data: SEED_TASKS,
+          data: tasks,
           meta: { nextCursor: null, hasMore: false },
         }),
       ),
-      http.get(`${TEST_API_BASE}/api/v1/tasks/live`, () => createInitSseResponse(SEED_TASKS)),
+      http.get(`${TEST_API_BASE}/api/v1/tasks/live`, () => createInitSseResponse(tasks)),
     );
+  };
 
-    // 1. Viewer: read-only (no create form, no toggle button, no delete button)
+  it("enforces RBAC <Can /> guards for viewer role (read-only)", async () => {
+    registerSeedTasksHandlers();
+
     const viewerView = renderWithProviders(<TasksScreen />, {
       user: { id: "viewer-1", name: "Val", email: "val@example.com", role: "viewer" },
     });
@@ -539,9 +574,13 @@ describe("TasksScreen", () => {
     expect(viewerView.queryByLabelText("Add task")).toBeNull();
     expect(viewerView.queryByLabelText("Toggle task Build SSE transport")).toBeNull();
     expect(viewerView.queryByLabelText("Delete task Build SSE transport")).toBeNull();
+    viewerView.observability.assertNoDefects();
     viewerView.unmount();
+  });
 
-    // 2. Member: can create, can toggle/delete OWN task, CANNOT toggle/delete other teammate's task
+  it("enforces RBAC <Can /> ownership guards for member role", async () => {
+    registerSeedTasksHandlers();
+
     const memberView = renderWithProviders(<TasksScreen />, {
       user: { id: "member-1", name: "Alice", email: "alice@example.com", role: "member" },
     });
@@ -554,9 +593,13 @@ describe("TasksScreen", () => {
     expect(memberView.getByLabelText("Delete task Build SSE transport")).toBeTruthy();
     expect(memberView.queryByLabelText("Toggle task Other teammate task")).toBeNull();
     expect(memberView.queryByLabelText("Delete task Other teammate task")).toBeNull();
+    memberView.observability.assertNoDefects();
     memberView.unmount();
+  });
 
-    // 3. Admin: can create and toggle/delete ANY task
+  it("enforces RBAC <Can /> guards for admin role (full access)", async () => {
+    registerSeedTasksHandlers();
+
     const adminView = renderWithProviders(<TasksScreen />, {
       user: { id: "admin-1", name: "Root", email: "root@example.com", role: "admin" },
     });
@@ -567,6 +610,188 @@ describe("TasksScreen", () => {
     expect(adminView.getByLabelText("Add task")).toBeTruthy();
     expect(adminView.getByLabelText("Toggle task Other teammate task")).toBeTruthy();
     expect(adminView.getByLabelText("Delete task Other teammate task")).toBeTruthy();
+    adminView.observability.assertNoDefects();
     adminView.unmount();
+  });
+
+  it("buffers stale peer SSE snapshots mid-mutation without flickering or erasing a newly-created server task", async () => {
+    const existingTask = {
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Existing Task",
+      done: false,
+      userId: "user-1",
+      createdAt: "2026-03-01T10:00:00.000Z",
+      updatedAt: "2026-03-01T10:00:00.000Z",
+    };
+
+    const peerTask = {
+      id: "22222222-2222-4222-8222-222222222222",
+      name: "Peer Task From Another Device",
+      done: false,
+      userId: "user-2",
+      createdAt: "2026-03-01T10:01:00.000Z",
+      updatedAt: "2026-03-01T10:01:00.000Z",
+    };
+
+    const serverCreatedTask = {
+      id: "33333333-3333-4333-8333-333333333333",
+      name: "My Critical Task",
+      done: false,
+      userId: "user-1",
+      createdAt: "2026-03-01T10:02:00.000Z",
+      updatedAt: "2026-03-01T10:02:00.000Z",
+    };
+
+    let releasePost: (() => void) | null = null;
+    const postGate = new Promise<void>((resolve) => {
+      releasePost = resolve;
+    });
+
+    const sse = createControlledSseStream();
+
+    server.use(
+      http.get(`${TEST_API_BASE}/api/v1/tasks`, () =>
+        HttpResponse.json({
+          data: [existingTask],
+          meta: { nextCursor: null, hasMore: false },
+        }),
+      ),
+      http.get(`${TEST_API_BASE}/api/v1/tasks/live`, () => {
+        return new HttpResponse(sse.stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }),
+      http.post(`${TEST_API_BASE}/api/v1/tasks`, async () => {
+        await postGate;
+        return HttpResponse.json(serverCreatedTask, { status: 201 });
+      }),
+    );
+
+    const {
+      getByPlaceholderText,
+      getByLabelText,
+      getByText,
+      queryByText,
+      queryClient,
+      observability,
+      unmount,
+    } = renderWithProviders(<TasksScreen />, {
+      user: { id: "user-1", name: "Alice", email: "alice@example.com", role: "member" },
+    });
+
+    const getCachedTasks = () =>
+      queryClient.getQueryData<GetApiV1Tasks200>(getGetApiV1TasksQueryKey())?.data ?? [];
+
+    await waitFor(() => {
+      expect(getByText("Existing Task")).toBeTruthy();
+      expect(getCachedTasks().map((task) => task.id)).toEqual([existingTask.id]);
+    });
+
+    // Establish connected SSE stream with initial snapshot
+    await act(async () => {
+      sse.send(
+        `event: init\ndata: ${JSON.stringify({
+          data: [existingTask],
+          meta: { nextCursor: null, hasMore: false },
+        })}\n\n`,
+      );
+    });
+
+    await waitFor(() => {
+      expect(getByText("Live Connected")).toBeTruthy();
+    });
+
+    // 1. User triggers create mutation -> optimistic task inserted immediately
+    fireEvent.changeText(getByPlaceholderText("Add a new task..."), "My Critical Task");
+    fireEvent.press(getByLabelText("Add task"));
+
+    await waitFor(() => {
+      expect(getByText("My Critical Task")).toBeTruthy();
+      expect(
+        getByLabelText("Toggle task My Critical Task").props.accessibilityState?.disabled,
+      ).toBe(true);
+      expect(getCachedTasks().some((task) => task.id.startsWith("optimistic-"))).toBe(true);
+    });
+
+    // 2. While POST /api/v1/tasks is still in flight, a peer SSE snapshot arrives
+    //    containing [peerTask, existingTask] without serverCreatedTask
+    await act(async () => {
+      sse.send(
+        `event: update\ndata: ${JSON.stringify({
+          data: [peerTask, existingTask],
+          meta: { nextCursor: null, hasMore: false },
+        })}\n\n`,
+      );
+    });
+
+    // 3. Optimistic task must remain visible (snapshot buffered, zero flicker)
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const midFlightIds = getCachedTasks().map((task) => task.id);
+    expect(midFlightIds.some((id) => id.startsWith("optimistic-"))).toBe(true);
+    expect(midFlightIds).not.toContain(peerTask.id);
+    expect(getByText("My Critical Task")).toBeTruthy();
+    expect(queryByText("Peer Task From Another Device")).toBeNull();
+
+    // 4. POST settles with serverCreatedTask -> swaps optimistic-* to serverCreatedTask.id
+    //    and microtask flushes buffered SSE snapshot preserving serverCreatedTask + merging peerTask
+    await act(async () => {
+      releasePost?.();
+    });
+
+    await waitFor(() => {
+      const finalIds = getCachedTasks().map((task) => task.id);
+      expect(finalIds).toContain(serverCreatedTask.id);
+      expect(finalIds).toContain(peerTask.id);
+      expect(finalIds).toContain(existingTask.id);
+      expect(finalIds.some((id) => id.startsWith("optimistic-"))).toBe(false);
+      expect(getByText("My Critical Task")).toBeTruthy();
+      expect(getByText("Peer Task From Another Device")).toBeTruthy();
+      expect(getByText("Existing Task")).toBeTruthy();
+      expect(
+        getByLabelText("Toggle task My Critical Task").props.accessibilityState?.disabled,
+      ).toBe(false);
+    });
+
+    const finalNames = getCachedTasks().map((task) => task.name);
+    expect(finalNames).toContain("My Critical Task");
+    expect(finalNames).toContain("Peer Task From Another Device");
+
+    observability.assertNoDefects();
+    sse.close();
+    unmount();
+  });
+
+  it("rejects forged non-UUID optimistic-* IDs returned by the server as SchemaDecodeError defects", async () => {
+    const forgedServerTask = {
+      id: "optimistic--",
+      name: "Corrupted server task",
+      done: false,
+      userId: "user-1",
+      createdAt: "2026-03-01T10:00:00.000Z",
+      updatedAt: "2026-03-01T10:00:00.000Z",
+    };
+
+    server.use(
+      http.get(`${TEST_API_BASE}/api/v1/tasks`, () =>
+        HttpResponse.json({
+          data: [forgedServerTask],
+          meta: { nextCursor: null, hasMore: false },
+        }),
+      ),
+      http.get(`${TEST_API_BASE}/api/v1/tasks/live`, () =>
+        createInitSseResponse([forgedServerTask]),
+      ),
+    );
+
+    const { observability, unmount } = renderWithProviders(<TasksScreen />, {
+      user: { id: "user-1", name: "Alice", email: "alice@example.com", role: "member" },
+    });
+
+    await waitFor(() => {
+      expect(observability.defects.length).toBeGreaterThanOrEqual(1);
+    });
+
+    unmount();
   });
 });

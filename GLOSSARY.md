@@ -48,6 +48,10 @@ _Avoid_: Local cache, offline DB, state store
 A declarative binding (`FunctionDescriptor` created via `defineContract`) that pairs an OpenAPI operation, its generated Effect `Schema`, and its error decoder to bridge Orval's transport hooks with Effect's typed error channel.
 _Avoid_: DTO, endpoint wrapper, service method
 
+**Contract Dump**:
+The port-free OpenAPI specification export workflow (`pnpm sync:api:dump` via `scripts/sync-api-dump.sh`) that invokes `hono-open-api`'s `openapi:dump` script against a sibling backend checkout (`API_DIR`, defaulting to `../hono-open-api`), writes `openapi.json` atomically, and runs Orval codegen without starting a live API server port.
+_Avoid_: Static spec copy, offline curl, manual schema dump
+
 **Live Query**:
 A TanStack Query cache entry synchronized with a mobile server-sent event (`SSE`) stream that hydrates and updates via Effect-validated `init` and `update` snapshots rather than polling.
 _Avoid_: Subscription, polling query, websocket channel
@@ -180,6 +184,10 @@ _Avoid_: Native build check, prebuild run, gradle test
 The automated agent verification procedure (`verify-expo-open-api`) executing the 5-phase loop (`Launch`, `Doctor`, `Drive`, `Evidence`, `Cleanup`) to guarantee end-to-end runtime health before PR submission.
 _Avoid_: Integration test script, smoke runner, QA workflow
 
+**Verification Harness**:
+The Bash 3.2-safe executable script (`.agents/skills/verify-expo-open-api/verify.sh`) implementing `launch`, `doctor`, `drive <feature>`, and `cleanup` to automate upstream health detection, static/contract gates, CNG prebuild, multi-platform Metro export, live API smoke checks, timestamped evidence bundles, and clean temporary output teardown.
+_Avoid_: QA script, e2e runner, CI wrapper
+
 **Metro Static Export**:
 The multi-platform bundle compilation process (`expo export --platform all`) generating optimized production bundles for iOS, Android, and web in CI to detect bundle-level syntax or module resolution failures without running native compilers.
 _Avoid_: Metro build, web export, bundle check
@@ -195,6 +203,10 @@ _Avoid_: Husky hooks, git scripts, commit interceptor
 **Starter Documentation Suite**:
 The canonical 7-file documentation architecture (`README.md`, `docs/architecture.md`, `docs/development.md`, `AGENTS.md`, `GLOSSARY.md`, `DESIGN.md`, `docs/adr/`) governing onboarding, architectural boundaries, and AI agent instructions.
 _Avoid_: Doc folder, project docs, wiki
+
+**Coding Standards**:
+The non-linter human-judgement review rules in `CODING_STANDARDS.md` governing route-param identity transitions, optimistic mutation persistence, **Mutation Buffering** settlement ordering, native overlay ergonomics, and contract error handling during code reviews and adversarial audits.
+_Avoid_: Style guide, lint rules, best practices doc
 
 **Template Onboarding Playbook**:
 The standardized developer workflow in `docs/development.md` for cloning the repository, rebranding Expo `app.json` properties (`name`, `slug`, `scheme`, bundle IDs), configuring local backend network addresses, and scaffolding or pruning feature slices.

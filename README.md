@@ -39,13 +39,14 @@ pnpm export        # Compile static production bundles for iOS, Android, and web
 | `prebuild`      | `expo prebuild --clean --no-install`            | Validate CNG native iOS/Android project generation without pod install |
 | `export`        | `expo export --platform all`                    | Build static production bundles for iOS, Android, and web             |
 | `typecheck`     | `tsc --noEmit`                                  | Run strict TypeScript typechecking across all layers                  |
-| `lint`          | `biome check .`                                 | Verify formatting, FSD import boundaries, and RN lint rules           |
+| `lint`          | `biome check --error-on-warnings .`             | Verify formatting, FSD import boundaries, and RN lint rules (0 warnings) |
 | `lint:fix`      | `biome check --write .`                         | Apply safe Biome formatting and import-sorting fixes                  |
 | `test`          | `vitest run`                                    | Execute unit, contract, architecture, and boundary test suites        |
 | `test:watch`    | `vitest`                                        | Run Vitest in interactive watch mode                                  |
 | `test:coverage` | `vitest run --coverage`                         | Generate V8 coverage report via `@vitest/coverage-v8`                 |
 | `generate:api`  | `orval`                                         | Regenerate Effect schemas & React Query endpoints from `openapi.json` |
 | `sync:api`      | `curl -fsS http://localhost:9999/doc && orval`  | Pull live OpenAPI spec from `hono-open-api` and regenerate clients    |
+| `sync:api:dump` | `bash scripts/sync-api-dump.sh`                 | Port-free Contract Dump from sibling `hono-open-api` (`API_DIR`)      |
 | `verify:tokens` | `node scripts/verify-design-tokens.mjs`         | Verify `DESIGN.md` token parity across CSS, Tailwind, and TS presets  |
 
 ## Route & Feature Slice Architecture

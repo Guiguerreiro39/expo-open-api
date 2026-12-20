@@ -30,10 +30,28 @@ import type { SessionData } from "@/shared/lib/auth-session-bridge";
 import { type UseLiveQueryResult, useLiveQuery } from "@/shared/lib/hooks/use-live-query";
 import { useObservability } from "@/shared/observability/observability-context";
 
+const activeOptimisticTaskIds = new Set<string>();
+
+const TaskServerItemSchema = GetApiV1Tasks200Response.fields.data.value;
+
+const OptimisticTaskItemSchema = Schema.Struct({
+  ...TaskServerItemSchema.fields,
+  id: Schema.String.pipe(
+    Schema.filter((id) => activeOptimisticTaskIds.has(id), {
+      message: () => "Expected server UUID or active local optimistic task ID",
+    }),
+  ),
+});
+
+const CachedTaskListSchema = Schema.Struct({
+  ...GetApiV1Tasks200Response.fields,
+  data: Schema.Array(Schema.Union(TaskServerItemSchema, OptimisticTaskItemSchema)),
+});
+
 export const listTasksContract = defineContract({
   operation: "GetApiV1Tasks",
   path: "/api/v1/tasks",
-  dataSchema: GetApiV1Tasks200Response,
+  dataSchema: CachedTaskListSchema,
 });
 
 export const createTaskContract = defineContract({
@@ -113,8 +131,11 @@ export function useCreateTaskMutation(params?: GetApiV1TasksParams) {
         const currentUserId = sessionData?.user?.id ?? "local-user";
         const now = new Date().toISOString();
 
+        const optimisticId = generateOptimisticTaskId();
+        activeOptimisticTaskIds.add(optimisticId);
+
         const optimisticTask = {
-          id: generateOptimisticTaskId(),
+          id: optimisticId,
           name: newBody.name,
           done: Boolean(newBody.done),
           userId: currentUserId,
@@ -158,6 +179,11 @@ export function useCreateTaskMutation(params?: GetApiV1TasksParams) {
               };
             },
           );
+        }
+      },
+      onSettled: (_data, _error, _variables, context) => {
+        if (context?.optimisticId) {
+          activeOptimisticTaskIds.delete(context.optimisticId);
         }
       },
     },

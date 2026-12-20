@@ -111,11 +111,18 @@ When endpoints or schemas change in `hono-open-api`:
    pnpm sync:api
    ```
    Downloads the updated spec to `openapi.json` and runs Orval v8 to regenerate `src/shared/api/generated/endpoints.ts`, `models/`, and `schemas.ts`.
-2. **Offline Regeneration (After Editing `openapi.json`)**:
+2. **Port-Free Contract Dump Sync (No Running Backend Port)**:
+   ```bash
+   pnpm sync:api:dump
+   # Or override sibling backend location:
+   API_DIR=/path/to/hono-open-api pnpm sync:api:dump
+   ```
+   Invokes `hono-open-api`'s port-free `openapi:dump` script (`API_DIR` defaults to `../hono-open-api`), validates and replaces `openapi.json` atomically, and runs Orval codegen without opening a live HTTP port.
+3. **Offline Regeneration (After Editing `openapi.json`)**:
    ```bash
    pnpm generate:api
    ```
-3. **Inspect & Verify**:
+4. **Inspect & Verify**:
    ```bash
    git diff src/shared/api/generated
    pnpm typecheck && pnpm test

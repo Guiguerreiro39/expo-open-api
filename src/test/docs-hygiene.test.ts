@@ -1,21 +1,62 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ROUTES } from "@/shared/config/routes";
 
 const ROOT_DIR = process.cwd();
 
 const INTERNAL_MOCK_TOKEN = ["vi", "mock()"].join(".");
 
-const MARKDOWN_LINK_RE = /(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+const MARKDOWN_LINK_RE = /(?<!!)\[[^\]]+\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)/g;
+const EXPO_ROUTE_LITERAL_RE = /(?<![A-Za-z0-9_./])(\/\((?:auth|app)\)(?:\/[A-Za-z0-9_[\].-]+)*)/g;
+
+function stripFencedCodeBlocks(markdown: string): string {
+  return markdown.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, "");
+}
+
+function stripInlineCodeSpans(markdown: string): string {
+  return markdown.replace(/`[^`\n]+`/g, "");
+}
+
+function extractExpoRouteLiterals(markdown: string): string[] {
+  const stripped = stripFencedCodeBlocks(markdown);
+  const routes: string[] = [];
+  for (const match of stripped.matchAll(EXPO_ROUTE_LITERAL_RE)) {
+    const rawRoute = match[1];
+    if (!rawRoute) continue;
+    // Strip trailing sentence punctuation (e.g. `/(app)/tasks.`)
+    const route = rawRoute.replace(/\.+$/, "");
+    if (route) {
+      routes.push(route);
+    }
+  }
+  return routes;
+}
+
+function routeExistsInAppOrRegistry(route: string, registeredRoutes: ReadonlySet<string>): boolean {
+  if (route.split("/").some((segment) => segment.startsWith("_"))) {
+    return false;
+  }
+  if (registeredRoutes.has(route)) {
+    return true;
+  }
+  const rel = route.replace(/^\/+/, "");
+  return (
+    existsSync(resolve(ROOT_DIR, "app", `${rel}.tsx`)) ||
+    existsSync(resolve(ROOT_DIR, "app", rel, "index.tsx"))
+  );
+}
 
 function extractRelativeLinks(markdown: string): string[] {
-  // Strip fenced code blocks before scanning for markdown links
-  const stripped = markdown.replace(/```[\s\S]*?```/g, "");
+  // Strip fenced code blocks and inline code spans before scanning for markdown links
+  const stripped = stripInlineCodeSpans(stripFencedCodeBlocks(markdown));
   const links: string[] = [];
 
   for (const match of stripped.matchAll(MARKDOWN_LINK_RE)) {
-    const rawTarget = match[1];
-    if (!rawTarget) continue;
+    const rawMatch = match[1];
+    if (!rawMatch) continue;
+    const rawTarget =
+      rawMatch.startsWith("<") && rawMatch.endsWith(">") ? rawMatch.slice(1, -1) : rawMatch;
     if (
       rawTarget.startsWith("http://") ||
       rawTarget.startsWith("https://") ||
@@ -84,6 +125,7 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
         "test:coverage",
         "generate:api",
         "sync:api",
+        "sync:api:dump",
         "verify:tokens",
       ];
       for (const script of requiredScripts) {
@@ -261,14 +303,117 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
       expect(content).toContain("pnpm prebuild");
       expect(content).toContain("pnpm export");
       expect(content).toContain(".agents/skills/verify-expo-open-api/SKILL.md");
+      expect(content).toContain("CODING_STANDARDS.md");
+      expect(content).toContain("docs/agents/issue-tracker.md");
+      expect(content).toMatch(/\.\/node_modules\/\.bin\/|npm run/);
+    });
+  });
+
+  describe("CODING_STANDARDS.md, Issue Tracker Guide, and Glossary", () => {
+    it("CODING_STANDARDS.md exists and covers mobile non-linter review invariants", () => {
+      const standardsPath = resolve(ROOT_DIR, "CODING_STANDARDS.md");
+      expect(existsSync(standardsPath)).toBe(true);
+      const content = readFileSync(standardsPath, "utf8");
+      expect(content).toMatch(/route[- ]param identity/i);
+      expect(content).toMatch(/optimistic.*mutation|MMKV/i);
+      expect(content).toContain("Mutation Buffering");
+      expect(content).toContain("queueMicrotask");
+      expect(content).toMatch(/sheet|modal/i);
+      expect(content).toMatch(/focus/i);
+      expect(content).toContain("<PortalHost />");
+      expect(content).toContain("FormScrollView");
+    });
+
+    it("docs/agents/issue-tracker.md exists and documents Kora-hardened GitHub CLI conventions", () => {
+      const trackerPath = resolve(ROOT_DIR, "docs/agents/issue-tracker.md");
+      expect(existsSync(trackerPath)).toBe(true);
+      const content = readFileSync(trackerPath, "utf8");
+      expect(content).toContain("Guiguerreiro39/expo-open-api");
+      expect(content).toContain("--json");
+      expect(content).toContain("--jq .body");
+      expect(content).toContain("gh api -X PATCH");
+      expect(content).toContain("sub_issues");
+      expect(content).toContain("blocked_by");
+    });
+
+    it("GLOSSARY.md defines **Coding Standards**, **Contract Dump**, and **Verification Harness**", () => {
+      const glossaryPath = resolve(ROOT_DIR, "GLOSSARY.md");
+      expect(existsSync(glossaryPath)).toBe(true);
+      const content = readFileSync(glossaryPath, "utf8");
+      expect(content).toContain("**Coding Standards**");
+      expect(content).toContain("**Contract Dump**");
+      expect(content).toContain("**Verification Harness**");
+    });
+  });
+
+  describe("Node 24 Pinning & Strict Biome CI Guardrails", () => {
+    it(".node-version exists and pins Node 24", () => {
+      const nodeVersionPath = resolve(ROOT_DIR, ".node-version");
+      expect(existsSync(nodeVersionPath)).toBe(true);
+      const version = readFileSync(nodeVersionPath, "utf8").trim();
+      expect(version).toMatch(/^24(?:\.\d+\.\d+)?$/);
+    });
+
+    it("biome.json excludes CHANGELOG.md and disables useTailwindSortedClasses", () => {
+      const biomeConfig = JSON.parse(readFileSync(resolve(ROOT_DIR, "biome.json"), "utf8")) as {
+        files?: { includes?: string[] };
+        linter?: { rules?: { nursery?: { useTailwindSortedClasses?: string } } };
+      };
+      expect(biomeConfig.files?.includes).toContain("!!CHANGELOG.md");
+      expect(biomeConfig.linter?.rules?.nursery?.useTailwindSortedClasses).toBe("off");
+    });
+
+    it("enforces --error-on-warnings in package.json, lefthook.yml, and .github/workflows/ci.yml", () => {
+      const pkg = JSON.parse(readFileSync(resolve(ROOT_DIR, "package.json"), "utf8")) as {
+        scripts?: Record<string, string>;
+      };
+      expect(pkg.scripts?.lint).toContain("--error-on-warnings");
+      expect(pkg.scripts?.prepare).toContain("test -e .git && lefthook install || true");
+
+      const lefthook = readFileSync(resolve(ROOT_DIR, "lefthook.yml"), "utf8");
+      expect(lefthook).toContain("--error-on-warnings");
+
+      const ciWorkflow = readFileSync(resolve(ROOT_DIR, ".github/workflows/ci.yml"), "utf8");
+      expect(ciWorkflow).toContain("node-version-file: .node-version");
+      expect(ciWorkflow).toContain("pnpm biome ci --error-on-warnings .");
+    });
+    it("defines port-free Contract Dump sync script (sync:api:dump)", () => {
+      const pkg = JSON.parse(readFileSync(resolve(ROOT_DIR, "package.json"), "utf8")) as {
+        scripts?: Record<string, string>;
+      };
+      expect(pkg.scripts?.["sync:api:dump"]).toBe("bash scripts/sync-api-dump.sh");
+
+      const scriptPath = resolve(ROOT_DIR, "scripts/sync-api-dump.sh");
+      expect(existsSync(scriptPath)).toBe(true);
+      expect(statSync(scriptPath).mode & 0o111).toBeGreaterThan(0);
+      const script = readFileSync(scriptPath, "utf8");
+      expect(script).toContain("API_DIR");
+      expect(script).toContain("hono-open-api");
+      expect(script).toContain("openapi:dump");
     });
   });
 
   describe("Runtime Verification Skill (.agents/skills/verify-expo-open-api/)", () => {
     const skillPath = resolve(ROOT_DIR, ".agents/skills/verify-expo-open-api/SKILL.md");
+    const harnessPath = resolve(ROOT_DIR, ".agents/skills/verify-expo-open-api/verify.sh");
     const featuresDir = resolve(ROOT_DIR, ".agents/skills/verify-expo-open-api/features");
 
-    it("SKILL.md exists with valid YAML frontmatter and 5 canonical phases", () => {
+    it("verify.sh exists, is executable, and implements launch, doctor, drive, and cleanup", () => {
+      expect(existsSync(harnessPath)).toBe(true);
+      expect(statSync(harnessPath).mode & 0o111).toBeGreaterThan(0);
+      const script = readFileSync(harnessPath, "utf8");
+      expect(script).toContain("launch)");
+      expect(script).toContain("doctor)");
+      expect(script).toContain("drive)");
+      expect(script).toContain("cleanup)");
+      expect(script).toContain("expo prebuild --clean --no-install");
+      expect(script).toContain("expo export --platform all --clear");
+      // Ensure Bash 3.2 compatibility (no bash 4+ associative arrays or mapfile)
+      expect(script).not.toMatch(/\bdeclare\s+-A\b/);
+      expect(script).not.toMatch(/\bmapfile\b|\breadarray\b/);
+    });
+
+    it("SKILL.md exists with valid YAML frontmatter, 5 canonical phases, verify.sh, and interactive device guides", () => {
       expect(existsSync(skillPath)).toBe(true);
       const content = readFileSync(skillPath, "utf8");
       expect(content).toMatch(
@@ -279,6 +424,9 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
       expect(content).toContain("Drive");
       expect(content).toContain("Evidence");
       expect(content).toContain("Cleanup");
+      expect(content).toContain("verify.sh");
+      expect(content).toContain("iOS Simulator");
+      expect(content).toContain("Android Device Hub");
     });
 
     it("SKILL.md references all 5 core feature flows", () => {
@@ -308,21 +456,25 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
   });
 
   describe("Relative Markdown Links & Repository Hygiene", () => {
-    const docsToCheck = [
+    const featuresDir = resolve(ROOT_DIR, ".agents/skills/verify-expo-open-api/features");
+    const coreLiveDocs = [
       "README.md",
       "AGENTS.md",
+      "CODING_STANDARDS.md",
       "docs/architecture.md",
       "docs/development.md",
       ".agents/skills/verify-expo-open-api/SKILL.md",
-      ".agents/skills/verify-expo-open-api/features/README.md",
-      ".agents/skills/verify-expo-open-api/features/showcase-and-theming.md",
-      ".agents/skills/verify-expo-open-api/features/auth-and-rbac.md",
-      ".agents/skills/verify-expo-open-api/features/live-tasks.md",
-      ".agents/skills/verify-expo-open-api/features/files-upload-and-download.md",
-      ".agents/skills/verify-expo-open-api/features/observability-and-headers.md",
     ];
 
+    function getFeatureDocs(): string[] {
+      return readdirSync(featuresDir)
+        .filter((name) => name.endsWith(".md"))
+        .sort()
+        .map((name) => `.agents/skills/verify-expo-open-api/features/${name}`);
+    }
+
     it("resolves every relative markdown link across documentation and verification skill files", () => {
+      const docsToCheck = [...coreLiveDocs, "docs/agents/issue-tracker.md", ...getFeatureDocs()];
       const brokenLinks: string[] = [];
 
       for (const relDoc of docsToCheck) {
@@ -342,6 +494,27 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
       }
 
       expect(brokenLinks).toEqual([]);
+    });
+
+    it("verifies every Expo Router path literal in live docs resolves to app/ or ROUTES", () => {
+      const liveDocs = [...coreLiveDocs, ...getFeatureDocs()];
+
+      const registeredRoutes = new Set<string>(Object.values(ROUTES));
+      const missingRoutes: string[] = [];
+      let totalRoutesChecked = 0;
+
+      for (const relDoc of liveDocs) {
+        const content = readFileSync(resolve(ROOT_DIR, relDoc), "utf8");
+        for (const route of extractExpoRouteLiterals(content)) {
+          totalRoutesChecked += 1;
+          if (!routeExistsInAppOrRegistry(route, registeredRoutes)) {
+            missingRoutes.push(`${relDoc} -> ${route}`);
+          }
+        }
+      }
+
+      expect(totalRoutesChecked).toBeGreaterThan(0);
+      expect(missingRoutes).toEqual([]);
     });
 
     it("ignores .verification/ artifacts in .gitignore", () => {
