@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROUTES } from "@/shared/config/routes";
@@ -108,6 +108,7 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
         "test:coverage",
         "generate:api",
         "sync:api",
+        "sync:api:dump",
         "verify:tokens",
       ];
       for (const script of requiredScripts) {
@@ -318,11 +319,13 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
       expect(content).toContain("blocked_by");
     });
 
-    it("GLOSSARY.md defines **Coding Standards**", () => {
+    it("GLOSSARY.md defines **Coding Standards**, **Contract Dump**, and **Verification Harness**", () => {
       const glossaryPath = resolve(ROOT_DIR, "GLOSSARY.md");
       expect(existsSync(glossaryPath)).toBe(true);
       const content = readFileSync(glossaryPath, "utf8");
       expect(content).toContain("**Coding Standards**");
+      expect(content).toContain("**Contract Dump**");
+      expect(content).toContain("**Verification Harness**");
     });
   });
 
@@ -357,13 +360,43 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
       expect(ciWorkflow).toContain("node-version-file: .node-version");
       expect(ciWorkflow).toContain("pnpm biome ci --error-on-warnings .");
     });
+    it("defines port-free Contract Dump sync script (sync:api:dump)", () => {
+      const pkg = JSON.parse(readFileSync(resolve(ROOT_DIR, "package.json"), "utf8")) as {
+        scripts?: Record<string, string>;
+      };
+      expect(pkg.scripts?.["sync:api:dump"]).toBe("bash scripts/sync-api-dump.sh");
+
+      const scriptPath = resolve(ROOT_DIR, "scripts/sync-api-dump.sh");
+      expect(existsSync(scriptPath)).toBe(true);
+      expect(statSync(scriptPath).mode & 0o111).toBeGreaterThan(0);
+      const script = readFileSync(scriptPath, "utf8");
+      expect(script).toContain("API_DIR");
+      expect(script).toContain("hono-open-api");
+      expect(script).toContain("openapi:dump");
+    });
   });
 
   describe("Runtime Verification Skill (.agents/skills/verify-expo-open-api/)", () => {
     const skillPath = resolve(ROOT_DIR, ".agents/skills/verify-expo-open-api/SKILL.md");
+    const harnessPath = resolve(ROOT_DIR, ".agents/skills/verify-expo-open-api/verify.sh");
     const featuresDir = resolve(ROOT_DIR, ".agents/skills/verify-expo-open-api/features");
 
-    it("SKILL.md exists with valid YAML frontmatter and 5 canonical phases", () => {
+    it("verify.sh exists, is executable, and implements launch, doctor, drive, and cleanup", () => {
+      expect(existsSync(harnessPath)).toBe(true);
+      expect(statSync(harnessPath).mode & 0o111).toBeGreaterThan(0);
+      const script = readFileSync(harnessPath, "utf8");
+      expect(script).toContain("launch)");
+      expect(script).toContain("doctor)");
+      expect(script).toContain("drive)");
+      expect(script).toContain("cleanup)");
+      expect(script).toContain("expo prebuild --clean --no-install");
+      expect(script).toContain("expo export --platform all --clear");
+      // Ensure Bash 3.2 compatibility (no bash 4+ associative arrays or mapfile)
+      expect(script).not.toMatch(/\bdeclare\s+-A\b/);
+      expect(script).not.toMatch(/\bmapfile\b|\breadarray\b/);
+    });
+
+    it("SKILL.md exists with valid YAML frontmatter, 5 canonical phases, verify.sh, and interactive device guides", () => {
       expect(existsSync(skillPath)).toBe(true);
       const content = readFileSync(skillPath, "utf8");
       expect(content).toMatch(
@@ -374,6 +407,9 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
       expect(content).toContain("Drive");
       expect(content).toContain("Evidence");
       expect(content).toContain("Cleanup");
+      expect(content).toContain("verify.sh");
+      expect(content).toContain("iOS Simulator");
+      expect(content).toContain("Android Device Hub");
     });
 
     it("SKILL.md references all 5 core feature flows", () => {

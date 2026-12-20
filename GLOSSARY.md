@@ -48,6 +48,10 @@ _Avoid_: Local cache, offline DB, state store
 A declarative binding (`FunctionDescriptor` created via `defineContract`) that pairs an OpenAPI operation, its generated Effect `Schema`, and its error decoder to bridge Orval's transport hooks with Effect's typed error channel.
 _Avoid_: DTO, endpoint wrapper, service method
 
+**Contract Dump**:
+The port-free OpenAPI specification export workflow (`pnpm sync:api:dump` via `scripts/sync-api-dump.sh`) that invokes `hono-open-api`'s `openapi:dump` script against a sibling backend checkout (`API_DIR`, defaulting to `../hono-open-api`), writes `openapi.json` atomically, and runs Orval codegen without starting a live API server port.
+_Avoid_: Static spec copy, offline curl, manual schema dump
+
 **Live Query**:
 A TanStack Query cache entry synchronized with a mobile server-sent event (`SSE`) stream that hydrates and updates via Effect-validated `init` and `update` snapshots rather than polling.
 _Avoid_: Subscription, polling query, websocket channel
@@ -179,6 +183,10 @@ _Avoid_: Native build check, prebuild run, gradle test
 **Runtime Verification Skill**:
 The automated agent verification procedure (`verify-expo-open-api`) executing the 5-phase loop (`Launch`, `Doctor`, `Drive`, `Evidence`, `Cleanup`) to guarantee end-to-end runtime health before PR submission.
 _Avoid_: Integration test script, smoke runner, QA workflow
+
+**Verification Harness**:
+The Bash 3.2-safe executable script (`.agents/skills/verify-expo-open-api/verify.sh`) implementing `launch`, `doctor`, `drive <feature>`, and `cleanup` to automate upstream health detection, static/contract gates, CNG prebuild, multi-platform Metro export, live API smoke checks, timestamped evidence bundles, and clean temporary output teardown.
+_Avoid_: QA script, e2e runner, CI wrapper
 
 **Metro Static Export**:
 The multi-platform bundle compilation process (`expo export --platform all`) generating optimized production bundles for iOS, Android, and web in CI to detect bundle-level syntax or module resolution failures without running native compilers.
