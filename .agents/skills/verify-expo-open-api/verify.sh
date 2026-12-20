@@ -74,7 +74,7 @@ load_or_init_state() {
     source "$STATE_FILE"
   fi
   if [ -z "$RUN_ID" ] || [ -z "$RUN_DIR" ] || [ ! -d "$RUN_DIR" ]; then
-    cmd_launch_internal
+    cmd_launch
   fi
   if [ -z "$SUMMARY_FILE" ]; then
     SUMMARY_FILE="$RUN_DIR/summary.md"
@@ -129,7 +129,7 @@ run_local_bin() {
   fi
 }
 
-cmd_launch_internal() {
+cmd_launch() {
   mkdir -p "$VERIFICATION_DIR/runs"
   RUN_ID="$(utc_stamp)"
   RUN_DIR="$VERIFICATION_DIR/runs/$RUN_ID"
@@ -183,10 +183,6 @@ EOF
   echo "[launch] EVIDENCE_DIR=$RUN_DIR"
 }
 
-cmd_launch() {
-  cmd_launch_internal
-}
-
 check_contract_drift() {
   cd "$ROOT_DIR" || return $?
   if [ "${VERIFY_SYNC_DUMP:-0}" = "1" ]; then
@@ -218,7 +214,7 @@ run_prebuild_check() {
     return 1
   fi
   echo "Generated native projects:"
-  ls -1 "$ROOT_DIR/ios" "$ROOT_DIR/android" | head -n 40
+  ls -1 "$ROOT_DIR/ios" "$ROOT_DIR/android" | awk 'NR <= 40'
 }
 
 run_export_check() {
@@ -240,7 +236,7 @@ run_export_check() {
     return 1
   fi
   echo "Static bundle inventory (dist/):"
-  find "$ROOT_DIR/dist" -maxdepth 4 -type f | sort | head -n 60
+  find "$ROOT_DIR/dist" -maxdepth 4 -type f | sort | awk 'NR <= 60'
 }
 
 run_live_smoke_check() {
@@ -276,6 +272,23 @@ console.log("Verified /doc OpenAPI version:", doc.openapi, "paths:", Object.keys
   echo "Verified unauthenticated GET /api/v1/tasks returned HTTP 401."
 }
 
+drive_prebuild() {
+  run_logged "drive" "prebuild" "CNG prebuild (expo prebuild --clean --no-install)" run_prebuild_check
+}
+
+drive_export() {
+  run_logged "drive" "export" "Metro multi-platform export (expo export --platform all)" run_export_check
+}
+
+drive_smoke() {
+  if [ "$MODE" = "paired" ]; then
+    run_logged "drive" "smoke" "Live API contract smoke checks (${VERIFY_API_URL})" run_live_smoke_check
+  else
+    record_step "drive" "Live API contract smoke checks" "SKIPPED" "hermetic mode (${VERIFY_API_URL} offline)"
+    echo "[drive] SKIPPED: Live API contract smoke checks (hermetic mode)"
+  fi
+}
+
 cmd_drive() {
   load_or_init_state
   cd "$ROOT_DIR"
@@ -283,28 +296,18 @@ cmd_drive() {
   local target="${1:-all}"
   case "$target" in
     all)
-      run_logged "drive" "prebuild" "CNG prebuild (expo prebuild --clean --no-install)" run_prebuild_check
-      run_logged "drive" "export" "Metro multi-platform export (expo export --platform all)" run_export_check
-      if [ "$MODE" = "paired" ]; then
-        run_logged "drive" "smoke" "Live API contract smoke checks (${VERIFY_API_URL})" run_live_smoke_check
-      else
-        record_step "drive" "Live API contract smoke checks" "SKIPPED" "hermetic mode (${VERIFY_API_URL} offline)"
-        echo "[drive] SKIPPED: Live API contract smoke checks (hermetic mode)"
-      fi
+      drive_prebuild
+      drive_export
+      drive_smoke
       ;;
     prebuild|cng)
-      run_logged "drive" "prebuild" "CNG prebuild (expo prebuild --clean --no-install)" run_prebuild_check
+      drive_prebuild
       ;;
     export)
-      run_logged "drive" "export" "Metro multi-platform export (expo export --platform all)" run_export_check
+      drive_export
       ;;
     smoke)
-      if [ "$MODE" = "paired" ]; then
-        run_logged "drive" "smoke" "Live API contract smoke checks (${VERIFY_API_URL})" run_live_smoke_check
-      else
-        record_step "drive" "Live API contract smoke checks" "SKIPPED" "hermetic mode (${VERIFY_API_URL} offline)"
-        echo "[drive] SKIPPED: Live API contract smoke checks (hermetic mode)"
-      fi
+      drive_smoke
       ;;
     showcase-and-theming)
       run_logged "drive" "showcase-and-theming" "Feature drive: showcase-and-theming" \

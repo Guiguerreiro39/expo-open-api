@@ -549,16 +549,20 @@ describe("TasksScreen", () => {
     unmount();
   });
 
-  it("enforces RBAC <Can /> guards for viewer role (read-only)", async () => {
+  const registerSeedTasksHandlers = (tasks = SEED_TASKS) => {
     server.use(
       http.get(`${TEST_API_BASE}/api/v1/tasks`, () =>
         HttpResponse.json({
-          data: SEED_TASKS,
+          data: tasks,
           meta: { nextCursor: null, hasMore: false },
         }),
       ),
-      http.get(`${TEST_API_BASE}/api/v1/tasks/live`, () => createInitSseResponse(SEED_TASKS)),
+      http.get(`${TEST_API_BASE}/api/v1/tasks/live`, () => createInitSseResponse(tasks)),
     );
+  };
+
+  it("enforces RBAC <Can /> guards for viewer role (read-only)", async () => {
+    registerSeedTasksHandlers();
 
     const viewerView = renderWithProviders(<TasksScreen />, {
       user: { id: "viewer-1", name: "Val", email: "val@example.com", role: "viewer" },
@@ -575,15 +579,7 @@ describe("TasksScreen", () => {
   });
 
   it("enforces RBAC <Can /> ownership guards for member role", async () => {
-    server.use(
-      http.get(`${TEST_API_BASE}/api/v1/tasks`, () =>
-        HttpResponse.json({
-          data: SEED_TASKS,
-          meta: { nextCursor: null, hasMore: false },
-        }),
-      ),
-      http.get(`${TEST_API_BASE}/api/v1/tasks/live`, () => createInitSseResponse(SEED_TASKS)),
-    );
+    registerSeedTasksHandlers();
 
     const memberView = renderWithProviders(<TasksScreen />, {
       user: { id: "member-1", name: "Alice", email: "alice@example.com", role: "member" },
@@ -602,15 +598,7 @@ describe("TasksScreen", () => {
   });
 
   it("enforces RBAC <Can /> guards for admin role (full access)", async () => {
-    server.use(
-      http.get(`${TEST_API_BASE}/api/v1/tasks`, () =>
-        HttpResponse.json({
-          data: SEED_TASKS,
-          meta: { nextCursor: null, hasMore: false },
-        }),
-      ),
-      http.get(`${TEST_API_BASE}/api/v1/tasks/live`, () => createInitSseResponse(SEED_TASKS)),
-    );
+    registerSeedTasksHandlers();
 
     const adminView = renderWithProviders(<TasksScreen />, {
       user: { id: "admin-1", name: "Root", email: "root@example.com", role: "admin" },

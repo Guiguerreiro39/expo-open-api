@@ -439,23 +439,25 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
   });
 
   describe("Relative Markdown Links & Repository Hygiene", () => {
-    const docsToCheck = [
+    const featuresDir = resolve(ROOT_DIR, ".agents/skills/verify-expo-open-api/features");
+    const coreLiveDocs = [
       "README.md",
       "AGENTS.md",
       "CODING_STANDARDS.md",
       "docs/architecture.md",
       "docs/development.md",
-      "docs/agents/issue-tracker.md",
       ".agents/skills/verify-expo-open-api/SKILL.md",
-      ".agents/skills/verify-expo-open-api/features/README.md",
-      ".agents/skills/verify-expo-open-api/features/showcase-and-theming.md",
-      ".agents/skills/verify-expo-open-api/features/auth-and-rbac.md",
-      ".agents/skills/verify-expo-open-api/features/live-tasks.md",
-      ".agents/skills/verify-expo-open-api/features/files-upload-and-download.md",
-      ".agents/skills/verify-expo-open-api/features/observability-and-headers.md",
     ];
 
+    function getFeatureDocs(): string[] {
+      return readdirSync(featuresDir)
+        .filter((name) => name.endsWith(".md"))
+        .sort()
+        .map((name) => `.agents/skills/verify-expo-open-api/features/${name}`);
+    }
+
     it("resolves every relative markdown link across documentation and verification skill files", () => {
+      const docsToCheck = [...coreLiveDocs, "docs/agents/issue-tracker.md", ...getFeatureDocs()];
       const brokenLinks: string[] = [];
 
       for (const relDoc of docsToCheck) {
@@ -478,21 +480,7 @@ describe("Documentation Suite & Runtime Verification Skill Hygiene", () => {
     });
 
     it("verifies every Expo Router path literal in live docs resolves to app/ or ROUTES", () => {
-      const featuresDir = resolve(ROOT_DIR, ".agents/skills/verify-expo-open-api/features");
-      const featureDocs = readdirSync(featuresDir)
-        .filter((name) => name.endsWith(".md"))
-        .sort()
-        .map((name) => `.agents/skills/verify-expo-open-api/features/${name}`);
-
-      const liveDocs = [
-        "README.md",
-        "AGENTS.md",
-        "CODING_STANDARDS.md",
-        "docs/architecture.md",
-        "docs/development.md",
-        ".agents/skills/verify-expo-open-api/SKILL.md",
-        ...featureDocs,
-      ];
+      const liveDocs = [...coreLiveDocs, ...getFeatureDocs()];
 
       const registeredRoutes = new Set<string>(Object.values(ROUTES));
       const missingRoutes: string[] = [];

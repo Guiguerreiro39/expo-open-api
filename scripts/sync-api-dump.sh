@@ -31,7 +31,7 @@ if (!pkg.scripts || typeof pkg.scripts["openapi:dump"] !== "string") {
   exit 1
 fi
 
-TMP_SPEC="$(mktemp "${TMPDIR:-/tmp}/expo-open-api-dump.XXXXXX.json")"
+TMP_SPEC="$(mktemp "$ROOT_DIR/.openapi-dump.XXXXXX")"
 cleanup() {
   rm -f "$TMP_SPEC"
 }
@@ -55,7 +55,7 @@ if (!raw) {
   process.exit(1);
 }
 const parsed = JSON.parse(raw);
-if (!parsed || typeof parsed !== "object" || (!parsed.openapi && !parsed.paths)) {
+if (!parsed || typeof parsed !== "object" || !parsed.openapi || !parsed.paths) {
   console.error("Error: openapi:dump output is not a valid OpenAPI JSON document.");
   process.exit(1);
 }
