@@ -30,10 +30,22 @@ import type { SessionData } from "@/shared/lib/auth-session-bridge";
 import { type UseLiveQueryResult, useLiveQuery } from "@/shared/lib/hooks/use-live-query";
 import { useObservability } from "@/shared/observability/observability-context";
 
+const TaskServerItemSchema = GetApiV1Tasks200Response.fields.data.value;
+
+const OptimisticTaskItemSchema = Schema.Struct({
+  ...TaskServerItemSchema.fields,
+  id: Schema.String.pipe(Schema.pattern(/^optimistic-[0-9a-fA-F-]+$/)),
+});
+
+const CachedTaskListSchema = Schema.Struct({
+  ...GetApiV1Tasks200Response.fields,
+  data: Schema.Array(Schema.Union(TaskServerItemSchema, OptimisticTaskItemSchema)),
+});
+
 export const listTasksContract = defineContract({
   operation: "GetApiV1Tasks",
   path: "/api/v1/tasks",
-  dataSchema: GetApiV1Tasks200Response,
+  dataSchema: CachedTaskListSchema,
 });
 
 export const createTaskContract = defineContract({
