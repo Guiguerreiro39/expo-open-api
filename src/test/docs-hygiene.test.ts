@@ -7,13 +7,25 @@ const ROOT_DIR = process.cwd();
 
 const INTERNAL_MOCK_TOKEN = ["vi", "mock()"].join(".");
 
-const MARKDOWN_LINK_RE = /(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-const EXPO_ROUTE_LITERAL_RE = /(?<![A-Za-z0-9_./])(\/\((?:auth|app)\)(?:\/[a-z0-9_-]+)*)/g;
+const MARKDOWN_LINK_RE = /(?<!!)\[[^\]]+\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)/g;
+const EXPO_ROUTE_LITERAL_RE = /(?<![A-Za-z0-9_./])(\/\((?:auth|app)\)(?:\/[A-Za-z0-9_[\].-]+)*)/g;
+
+function stripFencedCodeBlocks(markdown: string): string {
+  return markdown.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, "");
+}
+
+function stripInlineCodeSpans(markdown: string): string {
+  return markdown.replace(/`[^`\n]+`/g, "");
+}
 
 function extractExpoRouteLiterals(markdown: string): string[] {
+  const stripped = stripFencedCodeBlocks(markdown);
   const routes: string[] = [];
-  for (const match of markdown.matchAll(EXPO_ROUTE_LITERAL_RE)) {
-    const route = match[1];
+  for (const match of stripped.matchAll(EXPO_ROUTE_LITERAL_RE)) {
+    const rawRoute = match[1];
+    if (!rawRoute) continue;
+    // Strip trailing sentence punctuation (e.g. `/(app)/tasks.`)
+    const route = rawRoute.replace(/\.+$/, "");
     if (route) {
       routes.push(route);
     }
@@ -22,6 +34,9 @@ function extractExpoRouteLiterals(markdown: string): string[] {
 }
 
 function routeExistsInAppOrRegistry(route: string, registeredRoutes: ReadonlySet<string>): boolean {
+  if (route.split("/").some((segment) => segment.startsWith("_"))) {
+    return false;
+  }
   if (registeredRoutes.has(route)) {
     return true;
   }
@@ -33,13 +48,15 @@ function routeExistsInAppOrRegistry(route: string, registeredRoutes: ReadonlySet
 }
 
 function extractRelativeLinks(markdown: string): string[] {
-  // Strip fenced code blocks before scanning for markdown links
-  const stripped = markdown.replace(/```[\s\S]*?```/g, "");
+  // Strip fenced code blocks and inline code spans before scanning for markdown links
+  const stripped = stripInlineCodeSpans(stripFencedCodeBlocks(markdown));
   const links: string[] = [];
 
   for (const match of stripped.matchAll(MARKDOWN_LINK_RE)) {
-    const rawTarget = match[1];
-    if (!rawTarget) continue;
+    const rawMatch = match[1];
+    if (!rawMatch) continue;
+    const rawTarget =
+      rawMatch.startsWith("<") && rawMatch.endsWith(">") ? rawMatch.slice(1, -1) : rawMatch;
     if (
       rawTarget.startsWith("http://") ||
       rawTarget.startsWith("https://") ||

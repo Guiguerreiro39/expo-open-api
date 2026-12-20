@@ -8,11 +8,26 @@ set -euo pipefail
 #   drive   - run CNG prebuild, multi-platform Metro export, live API smoke, or targeted feature suites
 #   cleanup - remove temporary CNG, bundle, cache, and verification artifacts cleanly
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd -- "$SCRIPT_DIR/../../.." && pwd)"
 VERIFICATION_DIR="$ROOT_DIR/.verification"
 STATE_FILE="$VERIFICATION_DIR/state.env"
-VERIFY_API_URL="${VERIFY_API_URL:-http://localhost:9999}"
+
+USER_VERIFY_API_URL_SET=0
+if [ "${VERIFY_API_URL+x}" = "x" ]; then
+  USER_VERIFY_API_URL_SET=1
+fi
+
+normalize_url() {
+  local raw="$1"
+  raw="$(printf '%s' "$raw" | tr -d '\r\n')"
+  while [ "${raw%/}" != "$raw" ] && [ -n "${raw%/}" ]; do
+    raw="${raw%/}"
+  done
+  printf '%s' "$raw"
+}
+
+VERIFY_API_URL="$(normalize_url "${VERIFY_API_URL:-http://localhost:9999}")"
 
 RUN_ID=""
 RUN_DIR=""
@@ -57,27 +72,82 @@ utc_stamp() {
   date -u +"%Y%m%dT%H%M%SZ"
 }
 
+sanitize_md_cell() {
+  printf '%s' "$1" | tr '\r\n' '  ' | sed 's/|/\\|/g'
+}
+
 write_state() {
   mkdir -p "$VERIFICATION_DIR"
-  cat > "$STATE_FILE" <<EOF
-RUN_ID="$RUN_ID"
-RUN_DIR="$RUN_DIR"
-SUMMARY_FILE="$SUMMARY_FILE"
-MODE="$MODE"
-VERIFY_API_URL="$VERIFY_API_URL"
-EOF
+  {
+    printf 'RUN_ID=%s\n' "$(printf '%s' "$RUN_ID" | tr -d '\r\n')"
+    printf 'RUN_DIR=%s\n' "$(printf '%s' "$RUN_DIR" | tr -d '\r\n')"
+    printf 'SUMMARY_FILE=%s\n' "$(printf '%s' "$SUMMARY_FILE" | tr -d '\r\n')"
+    printf 'MODE=%s\n' "$(printf '%s' "$MODE" | tr -d '\r\n')"
+    printf 'VERIFY_API_URL=%s\n' "$(normalize_url "$VERIFY_API_URL")"
+  } > "$STATE_FILE"
+}
+
+read_state_file() {
+  local key=""
+  local value=""
+  STATE_VERIFY_API_URL=""
+  while IFS='=' read -r key value || [ -n "$key" ]; do
+    case "$key" in
+      RUN_ID) RUN_ID="$value" ;;
+      RUN_DIR) RUN_DIR="$value" ;;
+      SUMMARY_FILE) SUMMARY_FILE="$value" ;;
+      MODE) MODE="$value" ;;
+      VERIFY_API_URL) STATE_VERIFY_API_URL="$(normalize_url "$value")" ;;
+      *) ;;
+    esac
+  done < "$STATE_FILE"
+}
+
+is_valid_health_json() {
+  local file_path="$1"
+  node -e '
+const fs = require("node:fs");
+const raw = fs.readFileSync(process.argv[1], "utf8").trim();
+if (!raw) process.exit(1);
+const parsed = JSON.parse(raw);
+if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+  process.exit(1);
+}
+' "$file_path" >/dev/null 2>&1
+}
+
+probe_upstream_health() {
+  local health_file="$RUN_DIR/backend-health.json"
+  if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 5 "${VERIFY_API_URL}/health" > "$health_file" 2>/dev/null && is_valid_health_json "$health_file"; then
+    MODE="paired"
+    cp "$health_file" "$VERIFICATION_DIR/backend-health.json"
+  else
+    MODE="hermetic"
+    rm -f "$health_file" "$VERIFICATION_DIR/backend-health.json"
+  fi
 }
 
 load_or_init_state() {
+  local caller_url="$VERIFY_API_URL"
   if [ -f "$STATE_FILE" ]; then
-    # shellcheck disable=SC1090
-    source "$STATE_FILE"
+    read_state_file
   fi
   if [ -z "$RUN_ID" ] || [ -z "$RUN_DIR" ] || [ ! -d "$RUN_DIR" ]; then
+    VERIFY_API_URL="$caller_url"
     cmd_launch
+    return 0
   fi
   if [ -z "$SUMMARY_FILE" ]; then
     SUMMARY_FILE="$RUN_DIR/summary.md"
+  fi
+  if [ "$USER_VERIFY_API_URL_SET" -eq 1 ]; then
+    VERIFY_API_URL="$caller_url"
+    if [ "$caller_url" != "${STATE_VERIFY_API_URL:-}" ]; then
+      probe_upstream_health
+      write_state
+    fi
+  elif [ -n "${STATE_VERIFY_API_URL:-}" ]; then
+    VERIFY_API_URL="$STATE_VERIFY_API_URL"
   fi
 }
 
@@ -88,10 +158,14 @@ sync_latest_summary() {
 }
 
 record_step() {
-  local phase="$1"
-  local name="$2"
-  local status="$3"
-  local detail="$4"
+  local phase
+  local name
+  local status
+  local detail
+  phase="$(sanitize_md_cell "$1")"
+  name="$(sanitize_md_cell "$2")"
+  status="$(sanitize_md_cell "$3")"
+  detail="$(sanitize_md_cell "$4")"
   printf "| %s | %s | %s | %s | %s |\n" "$(utc_now)" "$phase" "$name" "$status" "$detail" >> "$SUMMARY_FILE"
   sync_latest_summary
 }
@@ -140,14 +214,7 @@ cmd_launch() {
   mkdir -p "$RUN_DIR"
   SUMMARY_FILE="$RUN_DIR/summary.md"
 
-  local health_file="$RUN_DIR/backend-health.json"
-  if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 5 "${VERIFY_API_URL}/health" > "$health_file" 2>/dev/null; then
-    MODE="paired"
-    cp "$health_file" "$VERIFICATION_DIR/backend-health.json"
-  else
-    MODE="hermetic"
-    rm -f "$health_file"
-  fi
+  probe_upstream_health
 
   local git_branch="unknown"
   local git_sha="unknown"
@@ -167,7 +234,7 @@ cmd_launch() {
 - **Run ID**: \`$RUN_ID\`
 - **Started (UTC)**: \`$(utc_now)\`
 - **Mode**: \`$MODE\`
-- **Upstream API URL**: \`$VERIFY_API_URL\`
+- **Upstream API URL**: \`$(sanitize_md_cell "$VERIFY_API_URL")\`
 - **Branch / Commit**: \`$git_branch\` @ \`$git_sha\`
 - **Node**: \`$node_ver\`
 
@@ -184,18 +251,19 @@ EOF
 }
 
 check_contract_drift() {
-  cd "$ROOT_DIR" || return $?
+  cd -- "$ROOT_DIR" || return $?
   if [ "${VERIFY_SYNC_DUMP:-0}" = "1" ]; then
     bash "$ROOT_DIR/scripts/sync-api-dump.sh" || return $?
+    git diff --exit-code openapi.json src/shared/api/generated || return $?
   else
     run_local_bin orval || return $?
+    git diff --exit-code src/shared/api/generated || return $?
   fi
-  git diff --exit-code src/shared/api/generated || return $?
 }
 
 cmd_doctor() {
   load_or_init_state
-  cd "$ROOT_DIR"
+  cd -- "$ROOT_DIR"
 
   run_logged "doctor" "contract-drift" "Orval contract sync & drift check" check_contract_drift
   run_logged "doctor" "verify-tokens" "Design tokens & WCAG contrast check" node "$ROOT_DIR/scripts/verify-design-tokens.mjs"
@@ -207,7 +275,7 @@ cmd_doctor() {
 }
 
 run_prebuild_check() {
-  cd "$ROOT_DIR" || return $?
+  cd -- "$ROOT_DIR" || return $?
   CI=1 EXPO_NO_TELEMETRY=1 run_local_bin expo prebuild --clean --no-install || return $?
   if [ ! -d "$ROOT_DIR/ios" ] || [ ! -d "$ROOT_DIR/android" ]; then
     echo "Error: expo prebuild completed without generating both ios/ and android/ directories." >&2
@@ -218,7 +286,7 @@ run_prebuild_check() {
 }
 
 run_export_check() {
-  cd "$ROOT_DIR" || return $?
+  cd -- "$ROOT_DIR" || return $?
   local tmp_metro=""
   tmp_metro="$(mktemp -d "${TMPDIR:-/tmp}/expo-export-metro.XXXXXX")" || return $?
   local rc=0
@@ -251,12 +319,25 @@ run_live_smoke_check() {
   local tasks_body="$RUN_DIR/smoke-tasks-401.json"
 
   curl -fsS --max-time 5 "${VERIFY_API_URL}/health" > "$health_out" || return $?
+  if ! is_valid_health_json "$health_out"; then
+    echo "Invalid non-JSON response returned by /health" >&2
+    return 1
+  fi
   curl -fsS --max-time 10 "${VERIFY_API_URL}/doc" > "$doc_out" || return $?
 
   node -e '
 const fs = require("node:fs");
 const doc = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-if (!doc.openapi || !doc.paths) {
+if (
+  !doc ||
+  typeof doc !== "object" ||
+  Array.isArray(doc) ||
+  typeof doc.openapi !== "string" ||
+  doc.openapi.trim().length === 0 ||
+  !doc.paths ||
+  typeof doc.paths !== "object" ||
+  Array.isArray(doc.paths)
+) {
   console.error("Invalid OpenAPI document returned by /doc");
   process.exit(1);
 }
@@ -291,9 +372,12 @@ drive_smoke() {
 
 cmd_drive() {
   load_or_init_state
-  cd "$ROOT_DIR"
+  cd -- "$ROOT_DIR"
 
-  local target="${1:-all}"
+  local target="all"
+  if [ "$#" -gt 0 ]; then
+    target="$1"
+  fi
   case "$target" in
     all)
       drive_prebuild
@@ -381,7 +465,7 @@ cmd_cleanup() {
     exit 1
   fi
 
-  cd "$ROOT_DIR"
+  cd -- "$ROOT_DIR"
   rm -rf "$ROOT_DIR/ios" "$ROOT_DIR/android" "$ROOT_DIR/dist" "$ROOT_DIR/.expo"
 
   if [ "$keep_evidence" -eq 1 ]; then

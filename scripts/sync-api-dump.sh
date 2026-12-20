@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 API_DIR="${API_DIR:-$ROOT_DIR/../hono-open-api}"
 
 if [ ! -d "$API_DIR" ]; then
@@ -11,7 +11,7 @@ if [ ! -d "$API_DIR" ]; then
   exit 1
 fi
 
-API_DIR_ABS="$(cd "$API_DIR" && pwd)"
+API_DIR_ABS="$(cd -- "$API_DIR" && pwd)"
 API_PKG_JSON="$API_DIR_ABS/package.json"
 
 if [ ! -f "$API_PKG_JSON" ]; then
@@ -31,9 +31,20 @@ if (!pkg.scripts || typeof pkg.scripts["openapi:dump"] !== "string") {
   exit 1
 fi
 
+TARGET_SPEC="$ROOT_DIR/openapi.json"
 TMP_SPEC="$(mktemp "$ROOT_DIR/.openapi-dump.XXXXXX")"
+BACKUP_SPEC=""
+SPEC_REPLACED=0
+
 cleanup() {
+  local rc=$?
+  if [ "$rc" -ne 0 ] && [ "$SPEC_REPLACED" -eq 1 ] && [ -n "$BACKUP_SPEC" ] && [ -f "$BACKUP_SPEC" ]; then
+    mv -f "$BACKUP_SPEC" "$TARGET_SPEC" || true
+  fi
   rm -f "$TMP_SPEC"
+  if [ -n "$BACKUP_SPEC" ]; then
+    rm -f "$BACKUP_SPEC"
+  fi
 }
 trap cleanup EXIT
 
@@ -55,7 +66,16 @@ if (!raw) {
   process.exit(1);
 }
 const parsed = JSON.parse(raw);
-if (!parsed || typeof parsed !== "object" || !parsed.openapi || !parsed.paths) {
+if (
+  !parsed ||
+  typeof parsed !== "object" ||
+  Array.isArray(parsed) ||
+  typeof parsed.openapi !== "string" ||
+  parsed.openapi.trim().length === 0 ||
+  !parsed.paths ||
+  typeof parsed.paths !== "object" ||
+  Array.isArray(parsed.paths)
+) {
   console.error("Error: openapi:dump output is not a valid OpenAPI JSON document.");
   process.exit(1);
 }
@@ -63,11 +83,19 @@ if (!parsed || typeof parsed !== "object" || !parsed.openapi || !parsed.paths) {
   exit 1
 fi
 
-mv "$TMP_SPEC" "$ROOT_DIR/openapi.json"
-echo "Updated $ROOT_DIR/openapi.json"
+# Normalize permissions to 0644 instead of leaking mktemp 0600
+if [ -f "$TARGET_SPEC" ]; then
+  BACKUP_SPEC="$(mktemp "$ROOT_DIR/.openapi-backup.XXXXXX")"
+  cp -p "$TARGET_SPEC" "$BACKUP_SPEC"
+fi
+chmod 0644 "$TMP_SPEC"
+
+mv "$TMP_SPEC" "$TARGET_SPEC"
+SPEC_REPLACED=1
+echo "Updated $TARGET_SPEC"
 
 echo "Regenerating Orval Effect schemas and React Query contracts..."
-cd "$ROOT_DIR"
+cd -- "$ROOT_DIR"
 if [ -x "$ROOT_DIR/node_modules/.bin/orval" ]; then
   "$ROOT_DIR/node_modules/.bin/orval"
 elif command -v npm >/dev/null 2>&1; then
@@ -76,4 +104,5 @@ else
   pnpm run generate:api
 fi
 
+SPEC_REPLACED=0
 echo "OK: Contract Dump sync complete."

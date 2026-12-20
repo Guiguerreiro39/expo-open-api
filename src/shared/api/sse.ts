@@ -65,7 +65,10 @@ export function parseSseBlock(block: string): SseEvent | null {
         break;
       case "retry":
         if (ASCII_DIGITS_RE.test(value)) {
-          retry = Number.parseInt(value, 10);
+          const parsedRetry = Number.parseInt(value, 10);
+          if (Number.isSafeInteger(parsedRetry)) {
+            retry = parsedRetry;
+          }
         }
         break;
       default:
@@ -171,11 +174,21 @@ export async function consumeSseStream(
     }
 
     while (!terminated && !signal?.aborted) {
-      const { done, value } = await reader.read();
+      let readResult: ReadableStreamReadResult<Uint8Array>;
+      try {
+        readResult = await reader.read();
+      } catch (error) {
+        if (signal?.aborted) {
+          return;
+        }
+        throw error;
+      }
+
       if (signal?.aborted) {
         return;
       }
 
+      const { done, value } = readResult;
       if (done) {
         const flushed = decoder.decode();
         appendText(flushed, true);
@@ -198,11 +211,6 @@ export async function consumeSseStream(
         await drainCompleteBlocks();
       }
     }
-  } catch (error) {
-    if (signal?.aborted) {
-      return;
-    }
-    throw error;
   } finally {
     if (signal) {
       signal.removeEventListener("abort", onAbort);

@@ -761,4 +761,37 @@ describe("TasksScreen", () => {
     sse.close();
     unmount();
   });
+
+  it("rejects forged non-UUID optimistic-* IDs returned by the server as SchemaDecodeError defects", async () => {
+    const forgedServerTask = {
+      id: "optimistic--",
+      name: "Corrupted server task",
+      done: false,
+      userId: "user-1",
+      createdAt: "2026-03-01T10:00:00.000Z",
+      updatedAt: "2026-03-01T10:00:00.000Z",
+    };
+
+    server.use(
+      http.get(`${TEST_API_BASE}/api/v1/tasks`, () =>
+        HttpResponse.json({
+          data: [forgedServerTask],
+          meta: { nextCursor: null, hasMore: false },
+        }),
+      ),
+      http.get(`${TEST_API_BASE}/api/v1/tasks/live`, () =>
+        createInitSseResponse([forgedServerTask]),
+      ),
+    );
+
+    const { observability, unmount } = renderWithProviders(<TasksScreen />, {
+      user: { id: "user-1", name: "Alice", email: "alice@example.com", role: "member" },
+    });
+
+    await waitFor(() => {
+      expect(observability.defects.length).toBeGreaterThanOrEqual(1);
+    });
+
+    unmount();
+  });
 });

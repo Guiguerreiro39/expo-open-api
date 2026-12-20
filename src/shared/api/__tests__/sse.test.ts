@@ -429,4 +429,36 @@ describe("consumeSseStream", () => {
     expect(events).toEqual([{ event: "delta", data: "one" }]);
     expect(unexpectedEofCalls).toBe(0);
   });
+
+  it("ignores non-safe-integer retry values in parseSseBlock", () => {
+    expect(parseSseBlock("retry: 10000000000000000000000000\ndata: ok")).toEqual({
+      event: "message",
+      data: "ok",
+    });
+  });
+
+  it("propagates errors thrown by onEvent or onUnexpectedEof even when signal is aborted", async () => {
+    const onEventAbort = new AbortController();
+    await expect(
+      consumeSseStream(createChunkedStream(["data: hello\n\n"]).getReader(), {
+        signal: onEventAbort.signal,
+        onEvent: () => {
+          onEventAbort.abort();
+          throw new Error("callback failure");
+        },
+      }),
+    ).rejects.toThrow("callback failure");
+
+    const onEofAbort = new AbortController();
+    await expect(
+      consumeSseStream(createChunkedStream(["data: partial\n\n"]).getReader(), {
+        signal: onEofAbort.signal,
+        onEvent: () => {},
+        onUnexpectedEof: () => {
+          onEofAbort.abort();
+          throw new Error("eof failure");
+        },
+      }),
+    ).rejects.toThrow("eof failure");
+  });
 });
