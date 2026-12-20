@@ -22,6 +22,7 @@
     "test:coverage": "vitest run --coverage",
     "generate:api": "orval",
     "sync:api": "curl -fsS http://localhost:9999/doc > ./openapi.json && orval",
+    "sync:api:dump": "bash scripts/sync-api-dump.sh",
     "verify:tokens": "node scripts/verify-design-tokens.mjs",
     "prepare": "test -e .git && lefthook install || true"
   },
